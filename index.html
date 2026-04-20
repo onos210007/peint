@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Grid War: M-Key Tactics</title>
+    <script src="https://www.gstatic.com/firebasejs/9.1.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.1.0/firebase-database-compat.js"></script>
+    <style>
+        :root { --neon: #deff9a; --line-color: rgba(255, 255, 255, 0.25); }
+        body { margin: 0; background: #050505; color: white; font-family: sans-serif; display: flex; flex-direction: column; align-items: center; height: 100vh; overflow: hidden; }
+
+        #main-layout { display: flex; flex-direction: column; align-items: center; width: 100%; height: 100%; max-width: 650px; padding: 10px; box-sizing: border-box; }
+
+        .hud { width: 100%; text-align: center; margin-bottom: 5px; flex-shrink: 0; }
+        #turn-txt { font-size: clamp(1.2rem, 5vw, 1.5rem); font-weight: bold; letter-spacing: 2px; }
+        #turn-count { font-size: 0.9rem; color: #ffeb3b; }
+        #guide-txt { font-size: 0.8rem; color: #888; font-weight: bold; min-height: 1.2em; margin-top: 5px; }
+        
+        .score-box { display: flex; flex-direction: column; gap: 8px; background: #111; padding: 8px 15px; border-radius: 8px; border: 1px solid #444; font-weight: bold; margin-top: 5px; font-size: clamp(0.8rem, 3vw, 1rem); }
+        .score-header { display: flex; justify-content: space-between; align-items: center; width: 100%; }
+        .mp-text { color: var(--neon); text-shadow: 0 0 5px var(--neon); }
+
+        /* 試合中用のゲージバー */
+        .gauge-wrapper { width: 100%; height: 10px; background: #222; border-radius: 5px; display: flex; overflow: hidden; border: 1px solid #333; }
+        #gauge-p1 { background: #00d4ff; width: 0%; transition: width 0.3s ease; }
+        #gauge-empty { flex-grow: 1; background: transparent; }
+        #gauge-p2 { background: #ff0055; width: 0%; transition: width 0.3s ease; }
+
+        #game-wrapper { width: 100%; max-width: 600px; aspect-ratio: 1/1; position: relative; border: 2px solid #333; background: #000; overflow: hidden; }
+        #game-container { 
+            width: 100%; height: 100%; position: relative;
+            background-image: linear-gradient(var(--line-color) 1px, transparent 1px), linear-gradient(90deg, var(--line-color) 1px, transparent 1px);
+            background-size: calc(100% / 16) calc(100% / 16);
+            cursor: crosshair;
+        }
+        canvas { display: block; position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; }
+
+        #skill-overlay { 
+            position: fixed; inset: 0; background: rgba(0,0,0,0.75); backdrop-filter: blur(5px); z-index: 100; 
+            display: none; flex-direction: column; align-items: center; justify-content: center; padding: 10px;
+        }
+        #skill-panel-bg { background: rgba(15, 15, 20, 0.95); padding: 15px; border-radius: 15px; border: 1px solid #444; width: 100%; max-width: 550px; box-shadow: 0 0 30px #000; }
+        .card-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+        .skill-card { background: #0a0a0a; border: 2px solid #333; border-radius: 8px; padding: 8px; text-align: center; cursor: pointer; position: relative; transition: 0.1s; }
+        .skill-card:hover { border-color: var(--neon); background: #1a1a1a; transform: scale(1.02); }
+        .skill-card.disabled { opacity: 0.3; pointer-events: none; }
+        .skill-card.special { border-color: #00d4ff; background: #001a22; }
+        .skill-name { font-weight: bold; color: var(--neon); font-size: clamp(0.7rem, 2.5vw, 0.9rem); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .skill-desc { font-size: clamp(0.6rem, 2vw, 0.7rem); color: #aaa; margin-top: 4px; line-height: 1.2; }
+        .skill-cost { position: absolute; top: -8px; right: -8px; background: #ff0055; color: white; width: 24px; height: 24px; border-radius: 50%; font-weight: bold; display: flex; align-items: center; justify-content: center; font-size: 0.8rem; border: 1px solid #000; z-index: 2; }
+        .skill-cost.zero { background: #00d4ff; }
+
+        /* 背景を半透明に変更し、盤面が見えるようにする */
+        #login-overlay { position: fixed; inset: 0; background: #000; z-index: 1000; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+        #victory-screen { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.75); backdrop-filter: blur(3px); z-index: 1000; display: none; flex-direction: column; align-items: center; justify-content: center; text-align: center; text-shadow: 0 0 10px #000; }
+        
+        .login-box { background: #111; padding: 30px; border-radius: 15px; border: 2px solid var(--neon); width: 280px; }
+        input { width: 90%; padding: 10px; margin: 10px 0; background: #000; color: #fff; border: 1px solid #333; border-radius: 5px; }
+        button { background: var(--neon); border: none; padding: 12px; font-weight: bold; cursor: pointer; width: 100%; border-radius: 5px; margin-top: 10px; color: #000; }
+        
+        #feedback-text { position: fixed; top: 40%; left: 50%; transform: translate(-50%, -50%); font-size: 3rem; font-weight: 900; pointer-events: none; z-index: 500; opacity: 0; text-shadow: 0 0 15px #000; }
+        .anim-pop { animation: popFade 1.2s forwards; }
+        @keyframes popFade { 0% { opacity: 0; transform: translate(-50%, -10%) scale(0.5); } 20% { opacity: 1; transform: translate(-50%, -50%) scale(1.1); } 100% { opacity: 0; transform: translate(-50%, -70%) scale(0.8); } }
+
+        /* 管理者UI */
+        #admin-panel { position: fixed; top: 0; left: 0; width: 100%; background: #9c27b0; color: white; z-index: 2000; display: none; padding: 5px; justify-content: center; gap: 10px; font-size: 0.8rem; }
+        .admin-btn { background: #fff; color: #000; padding: 2px 10px; border-radius: 3px; cursor: pointer; font-weight: bold; border: none; }
+    </style>
+</head>
+<body>
+
+<div id="admin-panel">
+    <span style="font-weight:bold;">[ADMIN MODE]</span>
+    <button class="admin-btn" onclick="adminShowRoomId()">ID確認</button>
+    <button class="admin-btn" onclick="adminKickSpectators()">観戦者追放</button>
+    <button class="admin-btn" onclick="adminForceEnd()">強制終了</button>
+</div>
+
+<div id="login-overlay">
+    <div class="login-box">
+        <h2 style="color:var(--neon); margin-top:0;">GRID WAR</h2>
+        <input type="text" id="room-id" placeholder="ルームID">
+        <input type="text" id="user-name" placeholder="名前">
+        <button onclick="joinRoom()">接続開始</button>
+    </div>
+</div>
+
+<div id="main-layout">
+    <div class="hud">
+        <div id="turn-txt">WAITING...</div>
+        <div id="turn-count">Turn: 0 / 15</div>
+        <div id="guide-txt">相手の入室を待っています...</div>
+        <div class="score-box">
+            <div class="score-header">
+                <div style="color:#00d4ff;" id="p1-name-disp">P1</div>
+                <div class="mp-text">MP: <span id="my-mp-val">0</span>/150</div>
+                <div style="color:#ff0055;" id="p2-name-disp">P2</div>
+            </div>
+            <div class="gauge-wrapper">
+                <div id="gauge-p1"></div>
+                <div id="gauge-empty"></div>
+                <div id="gauge-p2"></div>
+            </div>
+        </div>
+    </div>
+    
+    <div id="game-wrapper">
+        <div id="game-container">
+            <canvas id="tileCanvas"></canvas>
+            <canvas id="uiCanvas"></canvas>
+        </div>
+    </div>
+</div>
+
+<div id="skill-overlay">
+    <div id="skill-panel-bg">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+            <h3 style="color:var(--neon); margin:0; font-size:1rem;">SKILL SELECT</h3>
+            <span style="color:#aaa; font-size:0.8rem;">MP: <strong id="overlay-mp" style="color:white;">0</strong> (Mキーで閉じる)</span>
+        </div>
+        <div class="card-row" id="skill-cards"></div>
+    </div>
+</div>
+
+<div id="victory-screen">
+    <div id="victory-text" style="font-size:3rem; font-weight:900;">WINNER!</div>
+    <div id="victory-sub" style="font-size:1.2rem; margin:10px 0;"></div>
+    <button onclick="resetAndReload()" style="width:240px; background:#fff;">ルームを解散してタイトルへ</button>
+</div>
+
+<div id="feedback-text"></div>
+
+<script>
+const firebaseConfig = {
+  apiKey: "AIzaSyCMy24f8qPtmszr3k0Crt0JOIasiYH9QDU",
+  databaseURL: "https://peint-44e71-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "peint-44e71"
+};
+firebase.initializeApp(firebaseConfig);
+const db = firebase.database();
+
+let MY_ID = 'U' + Math.floor(Math.random()*10000);
+let roomRef = null;
+let currentRoomId = "";
+let isAdmin = false;
+const GRID = 16;
+const MAX_MP = 150;
+const MAX_TURNS = 30;
+const TOTAL_TILES = GRID * GRID; // 全マス数 (256マス)
+let state = null;
+let myRole = 'viewer';
+let selectedSkill = null;
+let myHand = [];
+let mousePos = { x: -1, y: -1 };
+let lastActionTime = 0;
+let actionText = "";
+let actionColor = "";
+
+const skillLibrary = [
+    { name:"チャージ", type:"recovery", mp:0, desc:"0MP:MPを0~150回復" },
+    { name:"スナイパー", type:"point", mp:1, desc:"1マス占領" },
+    { name:"プラス", type:"plus", mp:5, desc:"十字型(5マス)" },
+    { name:"プチ爆弾", type:"area", r:1, mp:9, desc:"3x3を占領" },
+    { name:"垂直レーザー", type:"v-line", mp:16, desc:"縦1列を占領" },
+    { name:"水平レーザー", type:"h-line", mp:16, desc:"横1列を占領" },
+    { name:"メガ爆弾", type:"area", r:2, mp:25, desc:"5x5を占領" },
+    { name:"ダイヤ", type:"diamond", mp:13, desc:"ひし形に占領" },
+    { name:"クイック", type:"point", mp:0, desc:"0MP:1マス占領" },
+    { name:"オーバーライト", type:"overwrite", mp:80, desc:"【広範囲制圧】7x7を奪う" },
+    { name:"カラー・スチール", type:"color-steal", mp:40, desc:"【連鎖奪取】隣接する敵色を奪う" },
+    { name:"インク切れ", type:"ink-out", mp:30, desc:"【妨害】敵MPを50奪い次ターン制限" },
+    { name:"スモーク", type:"blind", mp:20, desc:"【妨害】2ターン盤面半分を隠す" },
+    { name:"リフレクション", type:"trap", mp:30, desc:"【罠】4x4。2ターン有効、敵が塗ると自色に" },
+    { name:"ジャックポット", type:"jackpot", mp:15, desc:"【特殊】2x2塗布。アタリなら30%占領" }
+];
+
+async function joinRoom() {
+    const rid = document.getElementById('room-id').value;
+    const name = document.getElementById('user-name').value;
+    if(!rid || !name) return;
+    currentRoomId = rid;
+    roomRef = db.ref('grid_war_v3/' + rid);
+    roomRef.once('value', async snap => {
+        let d = snap.val();
+        // 部屋が存在しない、P1がいない、またはゲームが終了している場合は部屋を初期化して上書きする
+        if(!d || !d.p1 || d.state === 'finished') {
+            let jx = Math.floor(Math.random()*GRID), jy = Math.floor(Math.random()*GRID);
+            await roomRef.set({ 
+                p1:{name, id:MY_ID, color:'#00d4ff', mp: 100}, state:'waiting', turn:'p1', turnCount: 1, tiles:{}, traps:{}, jackpot: `${jx}_${jy}`
+            });
+            myRole = 'p1';
+        } else if(!d.p2 && d.p1.id !== MY_ID) {
+            let startTiles = {};
+            startTiles["0_0"] = { owner: 'p1', color: d.p1.color };
+            startTiles["15_15"] = { owner: 'p2', color: '#ff0055' };
+            await roomRef.update({ p2:{name, id:MY_ID, color:'#ff0055', mp: 100}, state:'play', tiles: startTiles });
+            myRole = 'p2';
+        } else { myRole = 'viewer'; }
+        document.getElementById('login-overlay').style.display = 'none';
+        roomRef.on('value', sync);
+    });
+}
+
+function sync(snap) {
+    state = snap.val(); 
+    
+    // ルームが削除（リセット）された場合の処理
+    if(!state) {
+        if(document.getElementById('login-overlay').style.display === 'none') {
+            alert("ルームがリセットされました。タイトルへ戻ります。");
+            location.reload();
+        }
+        return;
+    }
+    
+    // 追放チェック
+    if(myRole === 'viewer' && state.kickSpectatorsFlag && !isAdmin) {
+        alert("ルームから退出させられました。");
+        location.reload();
+        return;
+    }
+
+    render(); updateUI(); checkVictory();
+    if(state.lastAction && state.lastAction.t > lastActionTime) {
+        lastActionTime = state.lastAction.t;
+        showFeedback(state.lastAction.text, state.lastAction.color);
+    }
+}
+
+function render() {
+    const canvas = document.getElementById('tileCanvas');
+    const ctx = canvas.getContext('2d');
+    const size = canvas.width / GRID;
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+
+    if(state.tiles) {
+        for(let key in state.tiles) {
+            const [x,y] = key.split('_').map(Number);
+            ctx.fillStyle = state.tiles[key].color;
+            ctx.fillRect(x*size+1, y*size+1, size-2, size-2);
+        }
+    }
+
+    if(state.traps) {
+        for(let key in state.traps) {
+            if(state.traps[key].owner === myRole) {
+                const [x,y] = key.split('_').map(Number);
+                ctx.strokeStyle = "rgba(255, 255, 0, 0.7)"; ctx.lineWidth = 3;
+                ctx.setLineDash([5, 5]);
+                ctx.strokeRect(x*size, y*size, size*4, size*4);
+                ctx.setLineDash([]);
+                ctx.fillStyle = "rgba(255, 255, 0, 0.2)";
+                ctx.fillRect(x*size, y*size, size*4, size*4);
+            }
+        }
+    }
+
+    if(myRole !== 'viewer' && state[myRole] && state[myRole].blind > 0) {
+        ctx.fillStyle = "#000";
+        ctx.fillRect(0, 0, canvas.width, canvas.height / 2);
+    }
+}
+
+function updateUI() {
+    if(!state.p1 || !state.p2) return;
+    const currentTurn = Math.ceil((state.turnCount || 1) / 2);
+    document.getElementById('turn-count').innerText = `Turn: ${currentTurn} / 15`;
+    if(myRole !== 'viewer') {
+        document.getElementById('my-mp-val').innerText = state[myRole].mp;
+        document.getElementById('overlay-mp').innerText = state[myRole].mp;
+    }
+    
+    // スコアの集計（数字は表示せず、ゲージに反映させる）
+    let p1S = 0, p2S = 0;
+    for(let k in state.tiles || {}) { if(state.tiles[k].owner === 'p1') p1S++; else p2S++; }
+    
+    document.getElementById('p1-name-disp').innerText = state.p1.name;
+    document.getElementById('p2-name-disp').innerText = state.p2.name;
+    
+    // ゲージバーの幅を更新
+    document.getElementById('gauge-p1').style.width = (p1S / TOTAL_TILES * 100) + '%';
+    document.getElementById('gauge-p2').style.width = (p2S / TOTAL_TILES * 100) + '%';
+
+    if(state.state === 'finished') return;
+
+    const isMyTurn = state.turn === myRole;
+    const turnTxt = document.getElementById('turn-txt');
+    turnTxt.innerText = isMyTurn ? "YOUR TURN" : `${state[state.turn].name.toUpperCase()}'S TURN`;
+    turnTxt.style.color = state[state.turn].color;
+    
+    if(isMyTurn) {
+        if(myHand.length === 0) {
+            drawHand();
+            document.getElementById('skill-overlay').style.display = 'flex'; 
+        }
+    } else {
+        myHand = [];
+        document.getElementById('skill-overlay').style.display = 'none';
+        clearUI();
+    }
+}
+
+function drawHand() {
+    let pool = [];
+    const rare = ["オーバーライト", "スモーク", "リフレクション"];
+    while(pool.length < 5) {
+        let s = skillLibrary[Math.floor(Math.random() * skillLibrary.length)];
+        if(state[myRole].ink_out) { 
+            pool = [skillLibrary.find(sk => sk.name === "クイック"), skillLibrary.find(sk => sk.name === "チャージ")]; 
+            break; 
+        }
+        if(rare.includes(s.name) && Math.random() < 0.7) continue;
+        if(!pool.includes(s)) pool.push(s);
+    }
+    myHand = pool;
+    updateSkillPanel();
+}
+
+function updateSkillPanel() {
+    const container = document.getElementById('skill-cards');
+    container.innerHTML = '';
+    myHand.forEach(s => {
+        const card = document.createElement('div');
+        const canUse = state[myRole].mp >= s.mp;
+        card.className = `skill-card ${canUse ? '' : 'disabled'}`;
+        card.innerHTML = `<div class="skill-cost ${s.mp===0?'zero':''}">${s.mp}</div><div class="skill-name">${s.name}</div><div class="skill-desc">${s.desc}</div>`;
+        card.onclick = () => { if(canUse) { selectedSkill = s; document.getElementById('skill-overlay').style.display = 'none'; } };
+        container.appendChild(card);
+    });
+}
+
+window.addEventListener('keydown', e => {
+    // Pキーで管理者認証
+    if(e.code === 'KeyP') {
+        const pass = prompt("ADMIN PASSWORD:");
+        if(pass === "peint0617") {
+            isAdmin = true;
+            document.getElementById('admin-panel').style.display = 'flex';
+            alert("管理者として認証されました。");
+        }
+    }
+
+    if(e.code === 'KeyM' && state?.turn === myRole) {
+        const overlay = document.getElementById('skill-overlay');
+        overlay.style.display = (overlay.style.display === 'none') ? 'flex' : 'none';
+    }
+    if(e.code === 'Space' && state?.turn === myRole && selectedSkill && document.getElementById('skill-overlay').style.display === 'none') {
+        e.preventDefault();
+        processAction();
+    }
+});
+
+/* 管理者機能関数 */
+function adminShowRoomId() { alert("Room ID: " + currentRoomId); }
+function adminKickSpectators() {
+    if(!roomRef) return;
+    roomRef.update({ kickSpectatorsFlag: true });
+    setTimeout(() => roomRef.update({ kickSpectatorsFlag: null }), 2000);
+    alert("観戦者を追放しました。");
+}
+function adminForceEnd() {
+    if(!roomRef) return;
+    roomRef.update({ state: 'finished' });
+    alert("ゲームを強制終了しました。");
+}
+
+/* ルームリセット処理 */
+function resetAndReload() {
+    if(roomRef && state && state.state === 'finished') {
+        roomRef.remove().then(() => location.reload());
+    } else {
+        location.reload();
+    }
+}
+
+function processAction() {
+    let updates = {};
+    let next = myRole === 'p1' ? 'p2' : 'p1';
+    actionText = ""; 
+    actionColor = "";
+
+    let newMp = Math.max(0, state[myRole].mp - selectedSkill.mp);
+    let nextMp = Math.min(MAX_MP, state[next].mp + 15);
+
+    if(selectedSkill.type === 'recovery') {
+        const amt = Math.floor(Math.random() * 151); // 0-150 recovery
+        newMp += amt;
+        actionText = "CHARGE +" + amt;
+        actionColor = "#00ff00";
+    }
+
+    executeSkillLogic(selectedSkill, mousePos.x, mousePos.y, updates);
+    
+    if(selectedSkill.type === 'ink-out') { updates[next + '/ink_out'] = true; newMp += 50; nextMp -= 50; }
+    if(selectedSkill.type === 'blind') { updates[next + '/blind'] = 2; }
+
+    if(state.traps) {
+        for(let tKey in state.traps) {
+            if(state.traps[tKey].owner === myRole) {
+                let d = state.traps[tKey].duration - 1;
+                if(d <= 0) updates['traps/'+tKey] = null;
+                else updates['traps/'+tKey+'/duration'] = d;
+            }
+        }
+    }
+
+    if(state[myRole].ink_out) updates[myRole + '/ink_out'] = false;
+    if(state[myRole].blind > 0) updates[myRole + '/blind'] = state[myRole].blind - 1;
+
+    roomRef.update({
+        ...updates,
+        [myRole + '/mp']: Math.min(MAX_MP, newMp),
+        [next + '/mp']: Math.max(0, nextMp),
+        turn: next,
+        turnCount: state.turnCount + 1,
+        lastAction: { text: actionText || selectedSkill.name, color: actionColor || state[myRole].color, t: Date.now() }
+    });
+    selectedSkill = null;
+}
+
+function capture(x, y, updates) {
+    if(x<0 || x>=GRID || y<0 || y>=GRID) return;
+    const key = x+'_'+y;
+    let actualOwner = myRole;
+    let actualColor = state[myRole].color;
+
+    if(state.traps) {
+        for(let tKey in state.traps) {
+            let t = state.traps[tKey];
+            let tx = parseInt(tKey.split('_')[0]), ty = parseInt(tKey.split('_')[1]);
+            if(x >= tx && x < tx+4 && y >= ty && y < ty+4 && t.owner !== myRole) {
+                actualOwner = t.owner;
+                actualColor = state[t.owner].color;
+                actionText = "TRAP!"; actionColor = "yellow";
+            }
+        }
+    }
+    updates['tiles/'+key] = { owner: actualOwner, color: actualColor };
+}
+
+function executeSkillLogic(s, cx, cy, updates) {
+    switch(s.type) {
+        case 'point': capture(cx, cy, updates); break;
+        case 'area': for(let i=-s.r; i<=s.r; i++) for(let j=-s.r; j<=s.r; j++) capture(cx+i, cy+j, updates); break;
+        case 'v-line': for(let i=0; i<GRID; i++) capture(cx, i, updates); break;
+        case 'h-line': for(let i=0; i<GRID; i++) capture(i, cy, updates); break;
+        case 'plus': [[0,0],[0,1],[0,-1],[1,0],[-1,0]].forEach(d => capture(cx+d[0], cy+d[1], updates)); break;
+        case 'diamond': for(let i=-2; i<=2; i++) for(let j=-2; j<=2; j++) if(Math.abs(i)+Math.abs(j)<=2) capture(cx+i, cy+j, updates); break;
+        case 'overwrite': for(let i=-3; i<=3; i++) for(let j=-3; j<=3; j++) capture(cx+i, cy+j, updates); break;
+        case 'trap': updates['traps/'+cx+'_'+cy] = { owner: myRole, duration: 2 }; actionText = "TRAP SET"; break;
+        case 'color-steal':
+            let target = state.tiles ? state.tiles[cx+'_'+cy]?.color : null;
+            if(!target || target === state[myRole].color) break;
+            let q = [{x:cx, y:cy}], visited = new Set();
+            while(q.length > 0) {
+                let curr = q.pop(); let k = curr.x+'_'+curr.y;
+                if(visited.has(k)) continue; visited.add(k);
+                if(state.tiles[k] && state.tiles[k].color === target) {
+                    capture(curr.x, curr.y, updates);
+                    q.push({x:curr.x+1, y:curr.y}, {x:curr.x-1, y:curr.y}, {x:curr.x, y:curr.y+1}, {x:curr.x, y:curr.y-1});
+                }
+            }
+            break;
+        case 'jackpot':
+            let hit = false;
+            for(let i=0; i<2; i++) for(let j=0; j<2; j++) { capture(cx+i, cy+j, updates); if(`${cx+i}_${cy+j}` === state.jackpot) hit = true; }
+            if(hit) { actionText = "JACKPOT!!"; actionColor = "gold"; for(let i=0; i<75; i++) capture(Math.floor(Math.random()*GRID), Math.floor(Math.random()*GRID), updates); }
+            break;
+    }
+}
+
+function checkVictory() {
+    if(state.state === 'play' && state.turnCount > MAX_TURNS) { if(myRole === 'p1') roomRef.update({ state: 'finished' }); }
+    if(state.state === 'finished') {
+        document.getElementById('victory-screen').style.display = 'flex';
+        
+        // ここでのみ具体的な数字を集計して表示
+        let p1S = 0, p2S = 0;
+        for(let k in state.tiles) { if(state.tiles[k].owner === 'p1') p1S++; else p2S++; }
+        
+        document.getElementById('victory-text').innerText = p1S > p2S ? `${state.p1.name} WIN!` : (p2S > p1S ? `${state.p2.name} WIN!` : "DRAW");
+        // 勝負がついたときだけ数字を見せる
+        document.getElementById('victory-sub').innerText = `FINAL SCORE - P1: ${p1S}マス | P2: ${p2S}マス`;
+    }
+}
+
+const gCon = document.getElementById('game-container');
+gCon.addEventListener('mousemove', e => {
+    if(state?.turn === myRole && document.getElementById('skill-overlay').style.display === 'none') {
+        const r = gCon.getBoundingClientRect();
+        mousePos = { x: Math.floor(((e.clientX - r.left) / r.width) * GRID), y: Math.floor(((e.clientY - r.top) / r.height) * GRID) };
+        const ctx = document.getElementById('uiCanvas').getContext('2d');
+        ctx.clearRect(0,0,800,800);
+        ctx.strokeStyle = "white"; ctx.lineWidth = 4; ctx.strokeRect(mousePos.x*(800/GRID)+4, mousePos.y*(800/GRID)+4, (800/GRID)-8, (800/GRID)-8);
+    }
+});
+function clearUI() { document.getElementById('uiCanvas').getContext('2d').clearRect(0,0,800,800); }
+function showFeedback(txt, col) { const fb = document.getElementById('feedback-text'); fb.innerText = txt; fb.style.color = col; fb.classList.remove('anim-pop'); void fb.offsetWidth; fb.classList.add('anim-pop'); }
+window.onload = () => { document.querySelectorAll('canvas').forEach(c => { c.width = 800; c.height = 800; }); };
+</script>
+</body>
+</html>
